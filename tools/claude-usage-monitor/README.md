@@ -27,7 +27,7 @@ Tokens de session ≠ tokens de conversation ≠ quota : le quota est un pourcen
 Claude Code ──stdin JSON──> claude-usage statusline ──> SQLite (relevés dédoublonnés, heartbeat 5 min)
                                   └─> ligne compacte        └─> metrics.py (calculs purs) ──> status/report/forecast/history
 ```
-`ponr.py` (pur, testé : point of no return) · `store.py` (SQLite, rétention 90 j, purge auto quotidienne) · `metrics.py` (pur, testé) · `cli.py` · `install.py`. Stocké : horodatage, source, type de limite, %, reset, session_id, coût, tokens de contexte, erreurs. Jamais de prompt, chemin ou secret.
+`ponr.py` (pur, testé : point of no return) · `store.py` (SQLite, rétention 90 j, purge auto quotidienne) · `metrics.py` (pur, testé) · `cli.py` · `install.py`. Stocké : horodatage, source, type de limite, %, reset, session_id, coût, tokens de contexte, nom du modèle, erreurs. Jamais de prompt, chemin ou secret.
 
 ## Prérequis / installation
 
@@ -49,11 +49,14 @@ Refuse d'écraser une `statusLine` existante sans `--force`. Redémarrer Claude 
 | `claude-usage forecast` | épuisement estimé, % au reset, confiance |
 | `claude-usage ponr` | objectif hebdo encore atteignable ? (point of no return, voir plus bas) |
 | `claude-usage history [--hours 24 --type five_hour]` | relevés + delta |
+| `claude-usage context [--session ID] [--all]` | fenêtre de contexte : remplissage, tokens libres, répartition cache/entrée/sortie |
 | `claude-usage tokens` | tokens locaux par fenêtre (≠ quota) |
 | `claude-usage doctor` | diagnostic (base, dernier relevé, erreurs, statusLine) |
 | `claude-usage prune [--days N]` | purge |
 
 Status line : `5h 72% (+5) | W 68% (+1) | Reset sam. 11:00 | PONR 🟢 +5pp` (défaut) ; `--format long` → `Session 5h: 72% (+5) | Reset: 1h40 | Semaine: 68% (+1) | Reset: sam. 11:00 | PONR: 🟢 +5pp`. Segment PONR détaillé plus bas, désactivable (`"statusline": false`). Chaque valeur est suivie du **delta de rythme** `(±N)` : points de quota consommés moins part de fenêtre écoulée. `5h 72% (+5)` = 5 points d'avance sur une consommation linéaire (limite atteinte avant le reset si le rythme tient) ; `W 40% (-10)` = 10 points de marge. Calcul linéaire sur toute la fenêtre (nuits comprises), donc le delta hebdomadaire est souvent négatif tant que l'usage n'est pas continu ; estimation, pas une donnée officielle. Pas de réseau, écriture SQLite seulement si la valeur change (ou toutes les 5 min), ~50 ms, sort toujours en code 0.
+
+Fenêtre de contexte : la status line ajoute `Ctx 25%` (`Contexte: 25%` en format long) pour la session affichée, avant le segment PONR. Le % est celui de Claude Code (entrée + cache, sortie exclue). `claude-usage context` montre la session courante (`CLAUDE_CODE_SESSION_ID`), sinon la plus récente ; seul le dernier relevé de chaque session est gardé, et il est effacé après `/compact` jusqu'à la réponse suivante. La répartition par contenu (system prompt, outils, messages) n'est pas fournie à la status line : voir `/context` dans Claude Code.
 
 Unités : deltas en points de % du quota officiel, vitesses en pts/h — jamais mélangés avec des tokens.
 

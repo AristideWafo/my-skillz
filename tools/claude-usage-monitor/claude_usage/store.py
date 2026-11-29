@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS session_samples(
 CREATE INDEX IF NOT EXISTS ix_sess ON session_samples(session_id, ts);
 CREATE TABLE IF NOT EXISTS errors(
   id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS context_samples(
+  session_id TEXT PRIMARY KEY, ts INTEGER NOT NULL, model TEXT, size INTEGER, pct REAL,
+  input INTEGER, cache_write INTEGER, cache_read INTEGER, output INTEGER);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -67,6 +70,35 @@ def log_error(conn, source, message, now=None):
     conn.commit()
 
 
+def context(payload):
+    """Fenêtre de contexte du JSON statusline, ou None si pas encore mesurée (début de session, après /compact)."""
+    cw = payload.get("context_window")
+    cw = cw if isinstance(cw, dict) else {}
+    u = cw.get("current_usage")
+    u = u if isinstance(u, dict) else {}
+    parts = [int(max(_num(u.get(k)) or 0, 0)) for k in
+             ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")]
+    used = sum(parts[:3])  # même formule que used_percentage : entrée seule
+    if not used:
+        return None
+    size = _num(cw.get("context_window_size"))
+    size = int(size) if size and size > 0 else None
+    pct = _num(cw.get("used_percentage"))
+    if pct is None and size:
+        pct = 100.0 * used / size
+    m = payload.get("model")
+    name = m.get("display_name") if isinstance(m, dict) else None
+    return {"model": name if isinstance(name, str) else None, "size": size, "pct": pct,
+            "input": parts[0], "cache_write": parts[1], "cache_read": parts[2], "output": parts[3]}
+
+
+def contexts(conn):
+    """Dernier relevé de contexte par session, le plus récent d'abord."""
+    cur = conn.execute("SELECT * FROM context_samples ORDER BY ts DESC")
+    cols = [c[0] for c in cur.description]
+    return [dict(zip(cols, r)) for r in cur]
+
+
 def record(conn, payload, now=None, source="statusline"):
     """Persiste un relevé issu du JSON statusline. Retourne le nombre de lignes écrites.
 
@@ -111,6 +143,18 @@ def record(conn, payload, now=None, source="statusline"):
                 (now, sid, usd, None if cin is None else int(cin), None if cout is None else int(cout)),
             )
             written += 1
+    ctx = context(payload)
+    if sid and ctx:
+        last = conn.execute(
+            "SELECT model,size,pct,input,cache_write,cache_read,output FROM context_samples WHERE session_id=?", (sid,)
+        ).fetchone()
+        if last != tuple(ctx.values()):
+            conn.execute("INSERT OR REPLACE INTO context_samples VALUES(?,?,?,?,?,?,?,?,?)",
+                         (sid, now, *ctx.values()))
+            written += 1
+    elif sid and isinstance(payload.get("context_window"), dict):
+        # /compact : l'ancien remplissage n'est plus vrai.
+        conn.execute("DELETE FROM context_samples WHERE session_id=?", (sid,))
     conn.commit()
     prune_if_due(conn, now)
     return written
@@ -119,7 +163,7 @@ def record(conn, payload, now=None, source="statusline"):
 def prune(conn, now=None, days=RETENTION_DAYS):
     cutoff = int(now if now is not None else time.time()) - days * 86400
     n = 0
-    for t in ("limit_samples", "session_samples", "errors"):
+    for t in ("limit_samples", "session_samples", "context_samples", "errors"):
         n += conn.execute("DELETE FROM %s WHERE ts < ?" % t, (cutoff,)).rowcount
     conn.commit()
     return n

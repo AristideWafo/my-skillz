@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from claude_usage import cli, install, metrics, ponr, store, tokens  # noqa: E402
@@ -491,6 +492,38 @@ class Ponr(unittest.TestCase):
         p = ponr.evaluate(rows5, rows7, NOW)
         self.assertAlmostEqual(p.capacity, 600)  # fenêtre 5h expirée pendant le trou : capacité depuis maintenant
         self.assertEqual(p.confidence, "faible")
+
+class Context(unittest.TestCase):
+    PAYLOAD = {"session_id": "abc-123", "model": {"display_name": "Opus"},
+               "context_window": {"context_window_size": 200000, "used_percentage": None, "current_usage": {
+                   "input_tokens": 1000, "cache_creation_input_tokens": 9000,
+                   "cache_read_input_tokens": 40000, "output_tokens": 500}}}
+
+    def run_cli(self, argv, stdin=""):
+        old, sys.stdin = sys.stdin, io.StringIO(stdin)
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                self.assertEqual(cli.main(argv), 0)
+        finally:
+            sys.stdin = old
+        return out.getvalue()
+
+    def test_statusline_then_context_then_compact(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"CLAUDE_USAGE_HOME": d}):
+            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            self.assertIn("Ctx 25%", self.run_cli(["statusline"], json.dumps(self.PAYLOAD)))
+            out = self.run_cli(["context"])
+            for s in ("abc-123", "Opus", "25%", "50.0k / 200.0k", "libre 150.0k", "40.0k"):
+                self.assertIn(s, out)
+            self.assertIn("aucun relevé", self.run_cli(["context", "--session", "zzz"]))
+            compacted = {"session_id": "abc-123", "context_window": {"current_usage": None}}
+            self.run_cli(["statusline"], json.dumps(compacted))
+            self.assertIn("aucun relevé", self.run_cli(["context"]))
+
+    def test_invalid_payload(self):
+        for bad in ({}, {"context_window": 3}, {"context_window": {"current_usage": {"input_tokens": "x"}}}):
+            self.assertIsNone(store.context(bad))
 
 
 if __name__ == "__main__":
