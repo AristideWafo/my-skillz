@@ -5,10 +5,22 @@ Portable skills, specialized development agents, and deterministic hooks for Cla
 Each skill uses a shared portable core:
 
 ```text
-skill-name/
+skills/skill-name/
 ├── SKILL.md              # Claude and Codex instructions
 ├── references/           # Loaded only when the task needs them
 └── agents/openai.yaml    # Optional Codex UI metadata; ignored by Claude
+```
+
+## Layout
+
+```text
+.claude-plugin/    Claude Code plugin and marketplace manifests
+skills/            Agent Skills, shared by Claude and Codex
+agents/            Agent definitions (source)
+codex/agents/      Generated Codex agents
+hooks/             Hook scripts and the plugin hooks.json
+tools/             Standalone tools (claude-usage-monitor)
+scripts/, tests/   Validation, generation, installation
 ```
 
 ## Skills
@@ -36,7 +48,7 @@ Five equivalent project-scoped agents are provided in Claude and Codex formats:
 | `software-reviewer` | Independent correctness, security, and test review | Read-only |
 | `solution-architect` | Cross-boundary contracts and architecture decisions | Read-only |
 
-Claude discovers `.claude/agents/*.md`. Codex discovers `.codex/agents/*.toml`. Agent descriptions are intentionally narrow so small tasks stay with the primary agent and parallel agents do not edit overlapping files.
+`agents/*.md` is the single source, in Claude format. `codex/agents/*.toml` is generated from it with `python3 scripts/build_agents.py`; never edit the TOML files. Agent descriptions are intentionally narrow so small tasks stay with the primary agent and parallel agents do not edit overlapping files.
 
 ## Hooks
 
@@ -46,7 +58,7 @@ Claude and Codex both run the same dependency-free Python handlers:
 - `PreToolUse`: blocks a narrow set of catastrophic local deletion, Git, Docker, formatting, and raw-device commands;
 - `PostToolUse`: reports syntax errors after direct edits to JSON, TOML, Python, or Markdown.
 
-The platform adapters are `.claude/settings.json` and `.codex/hooks.json`. Hooks do not auto-deploy, auto-approve, or replace normal sandbox and permission controls. Both platforms require project trust before local hooks run.
+The platform adapters are `hooks/hooks.json` (Claude plugin) and `.codex/hooks.json` (Codex, this repository only). Hooks do not auto-deploy, auto-approve, or replace normal sandbox and permission controls. Both platforms require project trust before local hooks run.
 
 ## Design conventions
 
@@ -65,7 +77,7 @@ Run the dependency-free repository validator:
 
 ```bash
 python3 scripts/validate_skills.py
-python3 -m unittest tests/test_hooks.py
+python3 -m unittest tests/test_hooks.py tests/test_scripts.py
 ```
 
 It checks folder/frontmatter compatibility, required files, reference links, unfinished placeholders, fence balance, portable entrypoints, and unsafe mutable action examples.
@@ -74,11 +86,27 @@ Skill regression cases are in [tests/behavioral-scenarios.md](tests/behavioral-s
 
 ## Installing or using
 
-Copy or link the desired skill directories into the skill location supported by the current Claude or Codex installation. Keep each directory intact so `SKILL.md`, references, and optional metadata remain together.
+Use one of these two methods for Claude Code, not both, or every skill and agent appears twice.
 
-Claude and Codex both discover skills from the `name` and `description` frontmatter and load the body and references on demand. `agents/openai.yaml` improves Codex presentation but is not required by the portable workflow.
+**Claude Code plugin** (skills, agents, and hooks):
 
-For project-scoped use, copy the relevant `.claude/agents`, `.codex/agents`, `hooks`, and hook configuration into the target repository, then review and trust the hook definitions in each product. Merge settings into existing configuration rather than overwriting unrelated hooks or permissions. For personal use across every repository, install the agent files in `~/.claude/agents/` and `~/.codex/agents/`; use absolute paths for globally configured hook scripts.
+```bash
+claude plugin marketplace add AristideWafo/my-skillz
+claude plugin install my-skillz@my-skillz
+```
+
+Claude Code ignores `permissionMode` in plugin agents, so the read-only agents are then limited only by their tool list, which still includes `Bash`.
+
+**Local links** (Claude Code and Codex, edits apply from this checkout, no global hooks):
+
+```bash
+python3 scripts/install.py         # dry run
+python3 scripts/install.py --yes
+```
+
+It links each skill into `~/.claude/skills` and `~/.agents/skills`, and the agent folders into `~/.claude/agents` and `~/.codex/agents`. It never replaces a real file or directory.
+
+`agents/openai.yaml` inside a skill improves Codex presentation but is not required by the portable workflow.
 
 ## Maintenance
 

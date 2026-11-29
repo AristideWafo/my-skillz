@@ -1,0 +1,12 @@
+{
+  "name": "my-skillz",
+  "owner": { "name": "Aristide WAFO" },
+  "description": "Portable development skills, specialized agents, and safety hooks.",
+  "plugins": [
+    {
+      "name": "my-skillz",
+      "source": "./",
+      "description": "Portable development skills, specialized agents, and safety hooks."
+    }
+  ]
+}

@@ -116,7 +116,7 @@ class PostEditCheckTests(unittest.TestCase):
             "cwd": str(ROOT),
             "hook_event_name": "PostToolUse",
             "tool_name": "Write",
-            "tool_input": {"file_path": str(ROOT / ".codex" / "agents" / "software-reviewer.toml")},
+            "tool_input": {"file_path": str(ROOT / "codex" / "agents" / "software-reviewer.toml")},
         }
         code, stdout, _ = run_hook("post_edit_check.py", payload)
         self.assertEqual(code, 0)
