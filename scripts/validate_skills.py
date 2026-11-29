@@ -238,16 +238,14 @@ def validate_hooks(errors: list[str]) -> None:
 def main() -> int:
     errors: list[str] = []
     warnings: list[str] = []
-    skill_dirs = sorted(path.parent for path in ROOT.glob("*/SKILL.md"))
+    skills_root = ROOT / "skills"
+    skill_dirs = sorted(path.parent for path in skills_root.glob("*/SKILL.md"))
 
     if not skill_dirs:
-        errors.append("no top-level skills found")
+        errors.append("no skills found under skills/")
 
-    for directory in sorted(path for path in ROOT.iterdir() if path.is_dir()):
-        if directory.name.startswith(".") or directory.name in {"docs", "scripts", "tests"}:
-            continue
-        markdown_files = list(directory.glob("*.md"))
-        if markdown_files and not (directory / "SKILL.md").exists():
+    for directory in sorted(path for path in skills_root.glob("*") if path.is_dir()):
+        if any(directory.glob("*.md")) and not (directory / "SKILL.md").exists():
             errors.append(f"{relative(directory)}: Markdown content without SKILL.md")
 
     for skill_dir in skill_dirs:
