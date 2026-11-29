@@ -54,7 +54,7 @@ def _ponr_segment(p, style):
 
 # ---------- statusline ----------
 
-def _line(states, now, style, p=None):
+def _line(states, now, style, p=None, ctx=None):
     parts, weekly_reset = [], None
     for lt in store.LIMITS:
         win, resets = states[lt]
@@ -74,6 +74,9 @@ def _line(states, now, style, p=None):
                 weekly_reset = reset
     if style != "long" and weekly_reset:
         parts.append("Reset %s" % fmt.when(weekly_reset, now))
+    if ctx and ctx["pct"] is not None:
+        parts.append("%s%s%s" % ("Contexte" if style == "long" else "Ctx", ": " if style == "long" else " ",
+                                 fmt.pct(ctx["pct"])))
     if p is not None:
         parts.append(_ponr_segment(p, style))
     return " | ".join(parts)
@@ -95,13 +98,14 @@ def cmd_statusline(args):
         if conn:
             store.record(conn, payload, now)
             states = {lt: _state(conn, lt, now) for lt in store.LIMITS}
-            if any(s[0] for s in states.values()):
+            ctx = store.context(payload)
+            if ctx or any(s[0] for s in states.values()):
                 try:
                     p = _ponr(conn, now) if ponr.config(store.load_config())["statusline"] else None
                 except Exception as e:  # le PONR ne doit jamais casser la ligne existante
                     store.log_error(conn, "ponr", repr(e), now)
                     p = None
-                print(_line(states, now, args.format, p))
+                print(_line(states, now, args.format, p, ctx))
             else:
                 print("usage n/d")
         else:
@@ -276,6 +280,36 @@ def _k(n):
     return "%.1fM" % (n / 1e6) if n >= 1e6 else "%.1fk" % (n / 1e3) if n >= 1e3 else str(n)
 
 
+def _context_block(c, now):
+    used = c["input"] + c["cache_write"] + c["cache_read"]
+    out = ["Session %s | %s | relevé il y a %s" % (c["session_id"], c["model"] or "modèle ?", fmt.dur(now - c["ts"]))]
+    if c["size"] and c["pct"] is not None:
+        full = min(max(int(round(c["pct"] / 5)), 0), 20)
+        out.append("  [%s%s] %s : %s / %s tokens (libre %s)" % (
+            "#" * full, "." * (20 - full), fmt.pct(c["pct"]), _k(used), _k(c["size"]), _k(max(c["size"] - used, 0))))
+    else:
+        out.append("  %s tokens (taille de fenêtre inconnue)" % _k(used))
+    for label, key in (("cache lu", "cache_read"), ("cache écrit", "cache_write"), ("entrée hors cache", "input")):
+        out.append("  %-18s %8s  %5.1f%% du contexte" % (label, _k(c[key]), 100.0 * c[key] / used))
+    out.append("  %-18s %8s  (dernière réponse, hors %%)" % ("sortie", _k(c["output"])))
+    return out
+
+
+def cmd_context(args):
+    now = int(time.time())
+    rows = store.contexts(_open())
+    wanted = args.session or (None if args.all else os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    if wanted:
+        rows = [r for r in rows if r["session_id"].startswith(wanted)]
+    if not rows:
+        print("contexte : aucun relevé%s (status line active et 1re réponse API faite ?)"
+              % (" pour la session %s" % wanted if wanted else ""))
+        return 0
+    for r in rows if args.all else rows[:1]:
+        print("\n".join(_context_block(r, now)))
+    return 0
+
+
 def cmd_doctor(args):
     ok = True
     print("claude-usage %s | python %s" % (__version__, sys.version.split()[0]))
@@ -283,7 +317,7 @@ def cmd_doctor(args):
     print("base : %s (%s)" % (path, "existe" if os.path.exists(path) else "absente"))
     try:
         conn = _open()
-        for t in ("limit_samples", "session_samples", "errors"):
+        for t in ("limit_samples", "session_samples", "context_samples", "errors"):
             print("  %-15s %d lignes" % (t, conn.execute("SELECT COUNT(*) FROM %s" % t).fetchone()[0]))
         last = conn.execute("SELECT MAX(ts) FROM limit_samples").fetchone()[0]
         print("dernier relevé quota : %s" % ("jamais (rate_limits absent : abonnement Pro/Max ? 1re réponse API faite ?)"
@@ -359,6 +393,10 @@ def build_parser():
     sub.add_parser("report", help="détails : deltas, vitesses, prévisions").set_defaults(fn=cmd_report)
     sub.add_parser("forecast", help="prévisions").set_defaults(fn=cmd_forecast)
     sub.add_parser("ponr", help="objectif hebdo encore atteignable ? (point of no return)").set_defaults(fn=cmd_ponr)
+    c = sub.add_parser("context", help="fenêtre de contexte de la session (courante, sinon la plus récente)")
+    c.add_argument("--session", help="début d'un identifiant de session")
+    c.add_argument("--all", action="store_true", help="toutes les sessions connues")
+    c.set_defaults(fn=cmd_context)
     h = sub.add_parser("history", help="relevés stockés")
     h.add_argument("--hours", type=float, default=24)
     h.add_argument("--limit", type=int, default=40)
