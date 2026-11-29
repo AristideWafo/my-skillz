@@ -35,6 +35,27 @@ class SafetyGuardTests(unittest.TestCase):
             "tool_input": {"command": command},
         }
 
+    def test_blocks_known_bypasses(self) -> None:
+        for command in (
+            "rm -rf /;", "rm -rf ~; ls", "cd /tmp&&rm -rf .;", "ls\nrm -rf /", "sudo rm -r -f /",
+            "rm --recursive --force .", "bash -c 'git reset --hard'", 'echo "$(git reset --hard)"',
+            "git -C /tmp reset --hard", "git push --force origin prod", "git push -f",
+            "git push origin +prod", "git clean -fd", "find . -delete", "find / -type f -delete",
+            "docker system prune -af", "mkfs.ext4 /dev/sda1", "dd if=/dev/zero of=/dev/disk2",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("deny", run_hook("safety_guard.py", self.payload(command))[1])
+
+    def test_allows_harmless_commands(self) -> None:
+        for command in (
+            'echo "git reset --hard"', 'git commit -m "never git reset --hard"',
+            "rm -rf build && ls .", "git push --force-with-lease", "git push -u origin HEAD",
+            "find . -name '*.pyc' -delete", "find build -delete", "git log --grep reset",
+            "git reset --soft HEAD~1", "docker system prune", "# it's a comment",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(run_hook("safety_guard.py", self.payload(command))[:2], (0, ""))
+
     def test_allows_scoped_cleanup(self) -> None:
         code, stdout, _ = run_hook("safety_guard.py", self.payload("rm -rf node_modules"))
         self.assertEqual(code, 0)

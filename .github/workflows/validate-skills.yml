@@ -27,3 +27,7 @@ jobs:
 
       - name: Test shared hooks
         run: python3 -m unittest tests/test_hooks.py
+
+      - name: Test claude-usage-monitor
+        working-directory: tools/claude-usage-monitor
+        run: python3 -m unittest discover -s tests
