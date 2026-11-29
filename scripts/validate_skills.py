@@ -8,6 +8,8 @@ import re
 import sys
 from pathlib import Path
 
+import build_agents
+
 try:
     import tomllib
 except ModuleNotFoundError:  # Python 3.9 and 3.10 use the narrow fallback below.
@@ -147,15 +149,15 @@ def validate_skill(skill_dir: Path, errors: list[str], warnings: list[str]) -> N
 
 
 def validate_agents(errors: list[str]) -> None:
-    claude_dir = ROOT / ".claude" / "agents"
-    codex_dir = ROOT / ".codex" / "agents"
+    claude_dir = ROOT / "agents"
+    codex_dir = ROOT / "codex" / "agents"
     claude_files = {path.stem: path for path in claude_dir.glob("*.md")}
     codex_files = {path.stem: path for path in codex_dir.glob("*.toml")}
 
     if set(claude_files) != REQUIRED_AGENTS:
-        errors.append(".claude/agents: agent set does not match required roles")
+        errors.append("agents: agent set does not match required roles")
     if set(codex_files) != REQUIRED_AGENTS:
-        errors.append(".codex/agents: agent set does not match required roles")
+        errors.append("codex/agents: agent set does not match required roles")
 
     for name, path in claude_files.items():
         parsed = parse_frontmatter(path)
@@ -207,7 +209,7 @@ def validate_agents(errors: list[str]) -> None:
 
 
 def validate_hooks(errors: list[str]) -> None:
-    config_files = (ROOT / ".claude" / "settings.json", ROOT / ".codex" / "hooks.json")
+    config_files = (ROOT / "hooks" / "hooks.json", ROOT / ".codex" / "hooks.json")
     required_events = {"SessionStart", "PreToolUse", "PostToolUse"}
     for path in config_files:
         try:
@@ -252,6 +254,9 @@ def main() -> int:
         validate_skill(skill_dir, errors, warnings)
 
     validate_agents(errors)
+    errors.extend(
+        f"{relative(path)}: out of date, run scripts/build_agents.py" for path in build_agents.stale()
+    )
     validate_hooks(errors)
 
     for markdown in sorted(ROOT.rglob("*.md")):
