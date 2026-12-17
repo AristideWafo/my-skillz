@@ -1,6 +1,7 @@
 name: Validate skills
 
 on:
+  workflow_call:
   pull_request:
   push:
     branches:
@@ -27,6 +28,9 @@ jobs:
 
       - name: Test shared hooks and scripts
         run: python3 -m unittest tests/test_hooks.py tests/test_scripts.py
+
+      - name: Test agent-notify
+        run: python3 -m unittest discover -s tools/agent-notify/tests
 
       - name: Test claude-usage-monitor
         working-directory: tools/claude-usage-monitor

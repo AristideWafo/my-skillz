@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/Documents/Projets/my-skillz/tools/agent-notify/scripts/notify.py\"",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/Documents/Projets/my-skillz/tools/agent-notify/scripts/notify.py\"",
+            "timeout": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

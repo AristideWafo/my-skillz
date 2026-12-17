@@ -27,7 +27,7 @@ Do not invent placeholder defaults for required secrets, identifiers, or endpoin
 
 ## Precedence
 
-Before changing a value, find every definition and determine which one wins for the affected host. Use `ansible-inventory --host` or `--graph --vars` when safe and applicable. Do not fix precedence problems by adding a higher-precedence duplicate unless that ownership is intentional.
+Before changing a value, find every definition and determine which one wins for the affected host. Use `ansible-inventory --host <host> --playbook-dir <dir>` for inventory and playbook `group_vars`/`host_vars`; it does not show play, role, or extra variables, so confirm those with a `debug` task on a non-secret value. Do not fix precedence problems by adding a higher-precedence duplicate unless that ownership is intentional.
 
 ## Structured data
 

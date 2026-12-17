@@ -19,9 +19,16 @@ skills/            Agent Skills, shared by Claude and Codex
 agents/            Agent definitions (source)
 codex/agents/      Generated Codex agents
 hooks/             Hook scripts and the plugin hooks.json
-tools/             Standalone tools (claude-usage-monitor)
+tools/             Standalone tools, one folder each
 scripts/, tests/   Validation, generation, installation
 ```
+
+## Tools
+
+| Tool | What it does | Claude Code | Gemini CLI | Codex |
+|---|---|---|---|---|
+| [agent-notify](tools/agent-notify/README.md) | macOS notification when the agent waits or finishes; Allow/Deny popup | yes | notifications only | not tested |
+| [claude-usage-monitor](tools/claude-usage-monitor/README.md) | Subscription quota and pace in the status line | yes | no | not tested |
 
 ## Skills
 
@@ -38,7 +45,7 @@ scripts/, tests/   Validation, generation, installation
 
 ## Agents
 
-Five equivalent project-scoped agents are provided in Claude and Codex formats:
+Five equivalent agents are provided in Claude and Codex formats, installed through the plugin or user-level links:
 
 | Agent | Responsibility | Default boundary |
 |---|---|---|
@@ -104,7 +111,7 @@ python3 scripts/install.py         # dry run
 python3 scripts/install.py --yes
 ```
 
-It links each skill into `~/.claude/skills` and `~/.agents/skills`, and the agent folders into `~/.claude/agents` and `~/.codex/agents`. It never replaces a real file or directory.
+It links each skill into `~/.claude/skills` and `~/.agents/skills`, and the agent folders into `~/.claude/agents` and `~/.codex/agents`. It never replaces an existing file, directory or symlink; remove a stale link by hand first.
 
 `agents/openai.yaml` inside a skill improves Codex presentation but is not required by the portable workflow.
 
@@ -119,6 +126,19 @@ When changing a skill:
 5. avoid adding generic explanations the agent already knows.
 
 The latest repository-wide audit is documented in [docs/quality-audit-2026-08-31.md](docs/quality-audit-2026-08-31.md).
+
+## Versions
+
+Releases follow [SemVer](https://semver.org) and are published as `vX.Y.Z` tags on the [releases page](https://github.com/AristideWafo/my-skillz/releases). To update an installed plugin:
+
+```bash
+claude plugin marketplace update my-skillz
+claude plugin update my-skillz@my-skillz
+```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

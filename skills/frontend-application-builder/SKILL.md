@@ -1,6 +1,6 @@
 ---
 name: frontend-application-builder
-description: Build, extend, or debug production frontend applications and user interfaces while preserving the project's framework, design system, accessibility, and testing conventions. Use for concrete browser-facing implementation; use architecture or backend guidance when the primary work is system design or server behavior.
+description: Build, extend, or debug production frontend applications and user interfaces while preserving the project's framework, design system, accessibility, and testing conventions. Use for concrete browser-facing implementation; use the solution-architect agent, when available, for system design and backend-service-builder for server behavior.
 ---
 
 # Frontend Application Builder

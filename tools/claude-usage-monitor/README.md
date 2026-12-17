@@ -2,6 +2,14 @@
 
 CLI Python (stdlib uniquement) qui enregistre, via la **status line native** de Claude Code, la progression de la limite 5 h et de la limite hebdomadaire, puis calcule deltas, vitesses et prévisions. Tout reste local (`~/.claude-usage/usage.db`), aucun réseau.
 
+## Outils pris en charge
+
+| Outil | Support | Pourquoi |
+|---|---|---|
+| Claude Code | oui | `rate_limits` est fourni à la status line native |
+| Gemini CLI | non | ni quota dans les hooks, ni status line personnalisable (vérifié sur 0.66) |
+| Codex | non testé | aucun adaptateur écrit |
+
 ## Sources de données — ce qui est quoi
 
 | | Donnée | Source | Statut |
