@@ -1,6 +1,6 @@
 {
   "name": "agent-notify",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "macOS notifications when the agent waits or finishes, and Allow/Deny popup for permission requests.",
   "author": { "name": "Aristide WAFO" },
   "license": "MIT",

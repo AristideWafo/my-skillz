@@ -13,6 +13,35 @@ def request(command="ls", tool="Bash"):
 
 
 class NotifyTest(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(notify, "explain", return_value="")
+        self.explain = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_summary_replaces_command(self):
+        self.explain.return_value = "Action : lance les tests"
+        with mock.patch.object(notify, "ask", return_value="") as ask:
+            notify.handle(request(command="npm run very-cryptic"))
+        self.assertIn("lance les tests", ask.call_args[0][1])
+        self.assertNotIn("very-cryptic", ask.call_args[0][1])
+
+    def test_long_command_can_be_allowed_once_explained(self):
+        self.explain.return_value = "Action : x"
+        self.assertEqual(self.behavior("Autoriser", command="x" * 1500), "allow")
+        self.assertIsNone(self.behavior("Autoriser", command="x" * 5000))
+
+    def test_sandbox_warning_does_not_depend_on_model(self):
+        self.explain.return_value = "Action : rien de spécial"
+        event = request()
+        event["tool_input"]["dangerouslyDisableSandbox"] = True
+        with mock.patch.object(notify, "ask", return_value="") as ask:
+            notify.handle(event)
+        self.assertIn("sans bac à sable", ask.call_args[0][1])
+
+    def test_invisible_characters_never_allowed_even_with_summary(self):
+        self.explain.return_value = "Action : x"
+        self.assertIsNone(self.behavior("Autoriser", command="ls\u200b"))
+
     def behavior(self, choice, **kwargs):
         with mock.patch.object(notify, "ask", return_value=choice):
             out = notify.handle(request(**kwargs))
