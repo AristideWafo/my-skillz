@@ -34,15 +34,13 @@ def main(argv: list[str] | None = None) -> int:
         if link.parent.name == "skills" and link.parent.is_symlink():
             print(f"SKIP {link}: {link.parent} is itself a symlink; replace it with a directory first")
             failed = True
-        elif link.exists() and not link.is_symlink():
-            print(f"SKIP {link}: exists and is not a symlink")
+        elif link.is_symlink() or link.exists():
+            print(f"SKIP {link}: already exists and does not point to this checkout")
             failed = True
         else:
             print(f"{'LINK' if args.yes else 'WOULD LINK'} {link} -> {target}")
             if args.yes:
                 link.parent.mkdir(parents=True, exist_ok=True)
-                if link.is_symlink():
-                    link.unlink()
                 link.symlink_to(target, target_is_directory=True)
     return int(failed)
 

@@ -22,7 +22,7 @@ FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---(?:\n|\Z)", re.DOTALL)
 MARKDOWN_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 MUTABLE_ACTION_RE = re.compile(r"\buses:\s*[^\s#]+@(master|main)\b", re.IGNORECASE)
 FORBIDDEN_PORTABLE_TERMS = ("create_file", "str_replace", "Reader Claude", "Claude.ai")
-ALLOWED_FRONTMATTER_KEYS = {"name", "description", "license", "allowed-tools", "metadata"}
+ALLOWED_FRONTMATTER_KEYS = {"name", "description", "license", "compatibility", "allowed-tools", "metadata"}
 REQUIRED_AGENTS = {
     "frontend-implementer",
     "backend-implementer",

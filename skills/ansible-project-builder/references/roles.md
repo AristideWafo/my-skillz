@@ -44,12 +44,15 @@ Handlers run in definition order. Validate before reload or restart, or validate
     mode: "0644"
     validate: /usr/bin/service --check-config %s
   notify: Reload service
+```
 
-handlers:
-  - name: Reload service
-    ansible.builtin.service:
-      name: service
-      state: reloaded
+In `handlers/main.yml`:
+
+```yaml
+- name: Reload service
+  ansible.builtin.service:
+    name: service
+    state: reloaded
 ```
 
 Use unique handler names or `listen` topics when several roles can notify related operations.

@@ -55,6 +55,15 @@ class InstallTests(unittest.TestCase):
             self.assertFalse((home / ".claude" / "agents").is_symlink())
             self.assertEqual(list(other.iterdir()), [])
 
+    def test_never_replaces_a_foreign_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary) / "home"
+            (home / ".claude").mkdir(parents=True)
+            link = home / ".claude" / "agents"
+            link.symlink_to(Path(temporary) / "dotfiles")
+            self.assertEqual(self.run_install(home, "--yes"), 1)
+            self.assertEqual(link.readlink(), Path(temporary) / "dotfiles")
+
 
 if __name__ == "__main__":
     unittest.main()

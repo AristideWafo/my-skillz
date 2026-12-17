@@ -1,6 +1,6 @@
 ---
 name: backend-service-builder
-description: Build, extend, or debug backend services, APIs, jobs, and data access while preserving the project's architecture, contracts, security, and operational conventions. Use for concrete server-side implementation; use system-design guidance when the primary task is architecture exploration rather than code.
+description: Build, extend, or debug backend services, APIs, jobs, and data access while preserving the project's architecture, contracts, security, and operational conventions. Use for concrete server-side implementation; use the solution-architect agent, when available, if the primary task is architecture exploration rather than code.
 ---
 
 # Backend Service Builder

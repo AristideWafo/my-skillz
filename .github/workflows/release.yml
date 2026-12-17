@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    uses: ./.github/workflows/validate-skills.yml
+
+  release:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Check that the tag matches the manifests
+        run: |
+          for f in .claude-plugin/plugin.json tools/agent-notify/.claude-plugin/plugin.json; do
+            v=$(jq -r .version "$f")
+            if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+              echo "::error file=$f::version $v does not match tag $GITHUB_REF_NAME"
+              exit 1
+            fi
+          done
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
