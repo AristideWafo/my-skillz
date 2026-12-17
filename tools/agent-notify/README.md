@@ -1,6 +1,8 @@
 # agent-notify
 
-macOS only, no dependencies (`python3` + `osascript`).
+macOS only, no dependencies (`python3` + `osascript`). Permission requests are summarised in French (action, permission, risk) by Haiku through your own `claude` CLI, which takes a few seconds and counts against your usage. If that call fails, the popup shows the raw command instead.
+
+The summary is written by a model from untrusted input and can be wrong. Use `Terminal` to read the exact command when in doubt.
 
 | Event | Result |
 |---|---|
@@ -9,7 +11,7 @@ macOS only, no dependencies (`python3` + `osascript`).
 | Agent idle | Notification |
 | Agent finished | Notification |
 
-`Autoriser` is hidden when the request is too long to display in full or contains non-printable characters.
+`Autoriser` is hidden when the request contains non-printable characters or is too long (4000 characters with a summary, 600 without).
 
 ## Support
 
