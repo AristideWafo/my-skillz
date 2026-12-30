@@ -181,9 +181,14 @@ def fx_vhs(args) -> None:
                  f"drawgrid=w=iw:h=4:t=1:color=black@0.18,vignette=PI/5")
 
 
+def blended(args, chain: str) -> None:
+    """Show a temporal filter only inside the windows. Such a filter must keep running outside them, or it drops frames."""
+    simple(args, f"split[o][g];[g]{chain}[g1];[o][g1]overlay=enable='{between(args.at)}'")
+
+
 def fx_echo(args) -> None:
     weights = " ".join(str(i + 1) for i in range(args.frames))
-    simple(args, f"tmix=frames={args.frames}:weights='{weights}':enable='{between(args.at)}'")
+    blended(args, f"tmix=frames={args.frames}:weights='{weights}'")
 
 
 def fx_trails(args) -> None:
@@ -209,6 +214,94 @@ def fx_duotone(args) -> None:
     dark, light = rgb(args.dark), rgb(args.light)
     maps = ":".join(f"{c}='{a}+({b}-{a})*val/255'" for c, a, b in zip("rgb", dark, light))
     simple(args, f"format=gray,format=gbrp,lutrgb={maps}")
+
+
+def pulse(times: str, length: float) -> str:
+    """Expression that jumps to 1 at each time, then fades."""
+    return "min(1," + "+".join(f"gte(T,{float(t)})*lt(T,{float(t) + length * 3})*exp(-(T-{float(t)})/{length})" for t in times.split(",")) + ")"
+
+
+def fx_bloom(args) -> None:
+    """Overexposed for an instant, as if light burst into the lens."""
+    level = pulse(args.at, args.length)
+    info = probe(args.input)
+    simple(args, f"split[s][g];[g]scale=iw/4:-2,eq=contrast=1.6:brightness=-0.08,gblur=sigma={info['w'] / 160:.0f},"
+                 f"scale={info['w']}:{info['h']},format=gbrp[g1];[s]scale={info['w']}:{info['h']},format=gbrp[s1];"
+                 f"[s1][g1]blend=all_expr='min(255,A*(1+1.1*{level})+B*1.3*{level})':"
+                 f"enable='gt({level.replace('T', 't')},0.004)'")
+
+
+def fx_ghost(args) -> None:
+    """Several moments of the same shot at once, like a multiple exposure."""
+    info = probe(args.input)
+    gap, copies = max(1, round(args.gap * info["fps"])), args.copies
+    size = min(gap * (copies - 1) + 1, 128)
+    weights = " ".join("1" if i % gap == 0 else "0" for i in range(size))
+    blended(args, f"tmix=frames={size}:weights='{weights}'")
+
+
+def fx_thirds(args) -> None:
+    info = probe(args.input)
+    t, w, h = max(2, info["h"] // 480), info["w"], info["h"]
+    on = f"enable='{between(args.at)}'"
+    simple(args, ",".join(f"drawbox={b}:white@{args.opacity}:fill:{on}" for b in (
+        f"{w // 3}:0:{t}:{h}", f"{2 * w // 3}:0:{t}:{h}", f"0:{h // 3}:{w}:{t}", f"0:{2 * h // 3}:{w}:{t}")))
+
+
+GRADES = {
+    "teal-orange": "colorbalance=rs=-0.12:gs=0.02:bs=0.12:rm=0.05:bm=-0.05:rh=0.10:bh=-0.10,eq=contrast=1.1:saturation=1.12",
+    "warm-film": "curves=master='0/0.045 0.25/0.21 0.75/0.8 1/0.97',colorbalance=gs=0.03:bs=-0.01:rm=0.04:bm=-0.05:rh=0.05:bh=-0.08,eq=saturation=1.05",
+    "moody": "curves=master='0/0 0.3/0.17 0.7/0.66 1/0.93',colorbalance=rs=-0.03:bs=0.05:rh=0.05:bh=-0.04,eq=saturation=0.88",
+    "blue-coral": "colorbalance=rs=-0.10:bs=0.16:rm=0.02:bm=0.04:rh=0.12:gh=-0.02:bh=0.02,eq=contrast=1.05:saturation=1.2",
+    "matte": "curves=master='0/0.09 0.5/0.5 1/0.92',eq=saturation=0.8",
+    "flat": "eq=contrast=0.62:saturation=0.4:brightness=0.05",
+}
+
+
+def fx_grade(args) -> None:
+    simple(args, f"split[o][g];[g]{GRADES[args.look]},format=yuv420p[g1];[o]format=yuv420p[o1];"
+                 f"[g1][o1]blend=all_mode=normal:all_opacity={args.amount}")
+
+
+def fx_glow(args) -> None:
+    """The subject turns to light for an instant, then comes back."""
+    info = probe(args.input)
+    loop = ["-loop", 1, "-framerate", info["fps"]] if Path(args.matte).suffix.lower() in (".png", ".jpg", ".jpeg") else []
+    w, h, small = info["w"], info["h"], 640
+    level = pulse(args.at, args.length)
+    graph = [f"[0:v]{colour(info)},scale={w}:{h},setsar=1,fps={info['fps']},format=gbrp[s]",
+             f"[1:v]scale={small}:-2,fps={info['fps']},format=gray,split[m][n]", f"[n]gblur=sigma={small / 55:.0f}[halo]",
+             f"[m][halo]blend=all_expr='max(A,B*0.75)*{level}',scale={w}:{h}:flags=bicubic,setsar=1,format=gbrp[mask]",
+             f"color=0xE4ECF4:s={w}x{h}:r={info['fps']},format=gbrp[pale]", f"[s][pale][mask]maskedmerge,{TO_YUV}[v]"]
+    ffmpeg("-i", args.input, *loop, "-i", args.matte, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "0:a?",
+           "-t", info["duration"], *ENCODE, args.output)
+
+
+def fx_pop(args) -> None:
+    """Drop a cut-out object into the shot, once or many times: a pale shape for an instant, then the object."""
+    info, graph, last = probe(args.input), [], "[s0]"
+    places = []
+    for item in args.place:
+        match = re.fullmatch(r"([\d.]+),([\d.]+),([\d.]+)@([\d.]+)", item)
+        if not match:
+            sys.exit(f"{item!r}: use x,y,height@time with x, y and height from 0 to 1, such as 0.3,0.6,0.25@1.2.")
+        places.append([float(v) for v in match.groups()])
+    graph.append(f"[0:v]{colour(info)},scale={info['w']}:{info['h']},setsar=1,fps={info['fps']}[s0]")
+    keyed = "scale=out_color_matrix=bt709:out_range=tv,format=yuva420p"
+    graph.append(f"[1:v]format=rgba,split={len(places)}" + "".join(f"[i{n}]" for n in range(len(places))))
+    for n, (x, y, size, time) in enumerate(places):
+        high, stop = round(size * info["h"] / 2) * 2, f"{args.until}" if args.until else "1e9"
+        grow = f"(1+0.18*exp(-max(t-{time},0)*22))"
+        graph.append(f"[i{n}]scale=-2:{high},split[r{n}][q{n}]")
+        graph.append(f"[q{n}]lutrgb=r=228:g=236:b=244,{keyed}[w{n}]")
+        graph.append(f"[r{n}]scale=w='2*trunc(iw*{grow}/2)':h=-2:eval=frame:out_color_matrix=bt709:out_range=tv,format=yuva420p[z{n}]")
+        spot = f"x={x * info['w']:.0f}-w/2:y={y * info['h']:.0f}-h/2"
+        graph.append(f"{last}[z{n}]overlay={spot}:enable='between(t,{time + args.flash},{stop})'[u{n}]")
+        graph.append(f"[u{n}][w{n}]overlay={spot}:enable='gte(t,{time})*lt(t,{time + args.flash})'[o{n}]")
+        last = f"[o{n}]"
+    graph.append(f"{last}{TO_YUV}[v]")
+    ffmpeg("-i", args.input, "-loop", 1, "-framerate", info["fps"], "-i", args.cutout, "-filter_complex", ";".join(graph),
+           "-map", "[v]", "-map", "0:a?", "-t", info["duration"], *ENCODE, args.output)
 
 
 def fx_mirror(args) -> None:
@@ -601,6 +694,29 @@ def main() -> None:
     p = add("stopmotion", fx_stopmotion, "stepped, low frame rate motion", "input")
     p.add_argument("--rate", type=int, default=10)
 
+    p = add("bloom", fx_bloom, "burst of light on chosen moments", "input")
+    p.add_argument("--at", required=True, help="times in seconds, such as 0.5,2.1")
+    p.add_argument("--length", type=float, default=0.05)
+    p = add("ghost", fx_ghost, "multiple exposure of the same shot", "input")
+    p.add_argument("--copies", type=int, default=3)
+    p.add_argument("--gap", type=float, default=0.3, help="seconds between the copies")
+    p.add_argument("--at", action="append", default=[], help="start-end window, repeatable")
+    p = add("thirds", fx_thirds, "camera grid lines over the picture", "input")
+    p.add_argument("--opacity", type=float, default=0.5)
+    p.add_argument("--at", action="append", default=[], help="start-end window, repeatable")
+    p = add("grade", fx_grade, "colour look", "input")
+    p.add_argument("--look", choices=GRADES, default="warm-film")
+    p.add_argument("--amount", type=float, default=1, help="0 to 1")
+    p = add("glow", fx_glow, "the subject flashes into a glowing silhouette", "input")
+    p.add_argument("--matte", required=True, help="white subject on black, video or still")
+    p.add_argument("--at", required=True, help="times in seconds, such as 0.3,1.1")
+    p.add_argument("--length", type=float, default=0.12)
+    p = add("pop", fx_pop, "drop cut-out objects into the shot", "input")
+    p.add_argument("--cutout", required=True, help="PNG with a transparent background")
+    p.add_argument("--place", action="append", required=True, help="x,y,height@time, each position from 0 to 1; repeatable")
+    p.add_argument("--flash", type=float, default=0.07)
+    p.add_argument("--until", type=float, help="time at which the objects leave")
+
     p = add("punch", fx_punch, "zoom hits on beats or key words", "input")
     p.add_argument("--beats", required=True, help="times in seconds, such as 0.5,1.2")
     p.add_argument("--amount", type=float, default=0.18)
@@ -674,7 +790,7 @@ def main() -> None:
     if args.command == "doctor":
         return cmd_doctor(args)
     clips = {k: v for k in ("input", "a", "b", "screen", "camera", "takes", "clips") if (v := getattr(args, k, None))}
-    guard(args.output, [*clips.values(), getattr(args, "images", None)])
+    guard(args.output, [*clips.values(), getattr(args, "images", None), getattr(args, "matte", None), getattr(args, "cutout", None)])
     with tempfile.TemporaryDirectory() as tmp:
         for key, value in clips.items():
             ready = [prepare(item, tmp, f"{key}{n}") for n, item in enumerate([value] if isinstance(value, str) else value)]

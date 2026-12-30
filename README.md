@@ -20,6 +20,7 @@ agents/            Agent definitions (source)
 codex/agents/      Generated Codex agents
 hooks/             Hook scripts and the plugin hooks.json
 tools/             Standalone tools, one folder each
+docs/video/        Illustrated guide to the two video skills
 scripts/, tests/   Validation, generation, installation
 ```
 
@@ -42,10 +43,10 @@ scripts/, tests/   Validation, generation, installation
 | `grafana-dashboard-builder` | Grafana dashboards, panels, variables, queries | The task is cross-system observability or incident diagnosis |
 | `sre-observability-expert` | Incidents, reliability, performance, SLI/SLO, observability design | A concrete artifact has a specialized skill |
 | `video-montage` | Vlogs, talking-head videos, TikToks and Shorts: plan, cut, caption, mix, export | The request is a stylised transition or visual effect |
-| `video-effects` | About 95 transitions, plus freeze, ramp, datamosh, text behind a person and other looks | The work is story, cutting, captions or export |
+| `video-effects` | Over 100 transitions, animated titles, screen demos, layouts, looks, sound design, study of a reference | The work is story, cutting, captions or export |
 | `doc-coauthoring` | Technical documents, RFCs, proposals, decision records | The request is a trivial one-paragraph edit |
 
-The two video skills need [FFmpeg](https://ffmpeg.org) on the machine. Run `doctor` on their scripts to check the build.
+The two video skills need [FFmpeg](https://ffmpeg.org). Start with the illustrated [video guide](docs/video/README.md).
 
 ## Agents
 

@@ -1,6 +1,6 @@
 ---
 name: video-effects
-description: Add transitions and visual effects to real footage with FFmpeg - about 95 transitions (whip pan, zoom, spin, 3D cube, film burn, ink, glitch, luma wipes), datamosh, match cut, freeze frame, speed ramp, text behind a person, clones, split screen, punch-in, VHS, and film looks. Use whenever the user wants a transition, a visual effect, a cinematic or Eyecandy-style technique, or a more dynamic clip. Use the video-montage skill for story, cutting, captions, and export.
+description: Style real footage with FFmpeg - over 100 transitions (whip, zoom, 3D, film burn, 3x3 grid, silhouette, glitch), animated titles, text behind a person, screen demos over a face, title cards, before and after, colour looks, datamosh, freeze, speed ramp, sound effects, cuts on the beat, and study of a reference video. Use whenever the user wants a transition, visual effect, animated text, sound design, a TikTok or vlog style, an Eyecandy-style technique, or to imitate the style of a video. Use the video-montage skill for story, cutting, captions, and export.
 ---
 
 # Video Effects
@@ -9,9 +9,19 @@ Recreate a visual technique on the user's own footage. An effect works when it c
 
 The scripts need Python 3.9+ and FFmpeg only. Run `python3 <skill>/scripts/effects.py doctor` first.
 
+| Script | For |
+|---|---|
+| `transitions.py` | joining two clips |
+| `effects.py` | changing one clip: time, light, colour, camera, illusions |
+| `titles.py` | animated text |
+| `layouts.py` | putting videos on a page, a screen in front of a face, a wall of tiles |
+| `sound.py` | placing sounds, finding beats, cutting to music |
+| `openverse.py` | finding sounds and pictures that may be used |
+| `study.py` | measuring a reference video |
+
 ## Workflow
 
-1. **Name the intent:** surprise, passing time, linking two places, directing the eye, or energy on a beat. If the user names a look or sends a reference, describe the technique in a sentence to confirm it.
+1. **Name the intent:** surprise, passing time, linking two places, directing the eye, or energy on a beat. If the user sends a reference, run `study.py` on it and describe the technique in a sentence. If they want an overall style, choose from [references/styles.md](references/styles.md) and keep to one.
 2. **Look at the footage.** Extract frames around the join and open them. Direction of movement, subject position, and background decide what will work.
 3. **Check feasibility.** Some techniques are made while filming. Read [references/techniques.md](references/techniques.md) for clones, match cuts, text behind a person, tracking, or anything not listed below. Say so plainly when footage cannot support an effect, and tell the user what to film.
 4. **Render a short extract**, open frames from the middle of the effect, and adjust.
@@ -38,6 +48,9 @@ python3 $T join a.mp4 b.mp4 -o out.mp4 --name whip-left --duration 0.5 --whoosh 
 | Two sides, before and after | `flip`, `cube-left`, `cube-right`, `curtain` | 0.6-0.9 |
 | Memory, dream, travel | `burn`, `smoke`, `blur`, `ink` | 0.8-1.2 |
 | Tech, failure, interruption | `glitch`, `static`, `negative` | 0.2-0.5 |
+| Fast vlog, several details of one place | `grid`, `grid-dark`, `bands`, `half-flash` | 0.3-0.8 |
+| Opening a new scene like a picture | `frame-zoom`, `whiteout` | 0.3-0.5 |
+| Announcing the next subject | `silhouette`, `cutout`, with `--matte` of clip B | 0.5-0.8 |
 | Chapter, light humour | `clock`, `brush`, `star`, `blinds`, `mosaic` | 0.6-1.0 |
 | Time has passed | `x-fadeblack`, `x-dissolve` | 0.5-1.0 |
 
@@ -61,18 +74,52 @@ python3 $E datamosh a.mp4 b.mp4 -o out.mp4 --cut-a 2.5 --start-b 1 --recover 1.5
 | Goal | Commands |
 |---|---|
 | Explain | `freeze`, `focus` (zoom into a screen area), `pip` (round camera over a screen), `split` |
-| Energy | `punch --beats`, `shake`, `ramp`, `echo` |
-| Look | `film`, `vhs`, `glitch`, `duotone`, `mirror`, `stopmotion`, `trails` |
-| Illusion | `text-behind`, `clones`, `matchcut`, `datamosh`, `zoom` (through stills) |
+| Energy | `punch --beats`, `shake`, `ramp`, `echo`, `bloom`, `ghost` |
+| Look | `grade`, `film`, `vhs`, `thirds`, `glitch`, `duotone`, `mirror`, `stopmotion`, `trails` |
+| Illusion | `glow`, `pop`, `text-behind`, `clones`, `matchcut`, `datamosh`, `zoom` (through stills) |
 | Camera | `stabilize`, `lock` (keep a tracked subject centred) |
 
 Run any command with `-h` for its options. `--at 1.0-1.5` limits a look to a moment and can be repeated.
+
+## Titles and layouts
+
+```bash
+D=<skill>/scripts
+python3 $D/titles.py stack face.mp4 -o out.mp4 --line thin:Tu@0 --line bold:perds@0.2 --line "accent:du temps@0.7" --end 2
+python3 $D/titles.py swap mirror.mp4 -o out.mp4 --matte matte.mp4 --word LIFE@0 --word LATELY@0.4
+python3 $D/layouts.py screen face.mp4 screen.mp4 -o out.mp4 --start 9 --end 13 --caption "in this folder@9.3"
+python3 $D/layouts.py card demo.mp4 -o out.mp4 --title "How to build|an agent" --step Prompt@0 --step Tools@4
+```
+
+- `titles.py`: `stack` for a spoken hook, `swap` behind a person, `letters` for a place, `wide` for a tutorial, `highlight` for a list title, `hud` through a whole diary.
+- Run `titles.py fonts` first. The result depends on the fonts installed; `--fonts-dir` uses a folder of font files, and `--font-bold "Name"` picks one.
+- `join` shortens the video and moves everything after it. Join first, then place screens, titles, sounds, and captions.
+- With captions, use `screen --y 0.42` so that the card stays above them.
+- Take word times from the transcript. A word that arrives before it is spoken feels wrong.
+- One accent colour and two typographic voices for the whole video.
+
+## Sound
+
+Read [references/sound.md](references/sound.md) before adding sound. If the `real-sfx` or `earshot` skill is installed, use it for the final sound; `sound.py` is for drafts and for cutting on the beat.
+
+## No slop
+
+These tools make excess easy, so restraint is part of the job.
+
+- **Start from a plain cut.** Add an effect only when you can finish the sentence "it is here because...". "More dynamic" does not finish it.
+- **Budget for one video:** one signature transition, two or three kinds of effects, one accent colour, two typefaces, one emphasised word per sentence. Repeating a choice is style; collecting effects is slop.
+- **Never cover a weak shot.** If the picture says nothing, propose another shot or a shorter video.
+- **Use real material:** the user's screen, objects, handwriting, and room sound before stock footage, generic icons, or generated pictures. Never present a generated picture as evidence.
+- **No default look.** Default fonts, neon gradients, floating particles, emoji, and a whoosh on every cut are signs that nobody chose.
+- **Final test:** remove each effect in turn. Keep it only if the video gets worse.
+
+When the user asks for "as many effects as possible" on one video, show a `demo` and propose two to keep. If they also asked for direct delivery, choose for them within the budget and say so.
 
 ## Craft
 
 - Choose the frame of the join before choosing the effect. Trimming a clip so that subjects, shapes, or movements meet at the cut improves the result more than any setting.
 - Put the peak of the effect on the cut, the beat, or the key word, within a frame or two.
-- Sound carries half of a transition. Use `--whoosh`, or better, a real recorded sound the user owns.
+- Sound carries half of a transition: `--whoosh` for a draft, a real recording for the final.
 - After an intense effect, leave a calm shot. Never cover a sentence people must understand.
 - Speech under a `ramp` or `freeze` is damaged. Apply them where nobody speaks.
 - Apply effects before captions and final loudness, so text stays clean.

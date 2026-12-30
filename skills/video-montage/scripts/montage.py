@@ -122,7 +122,8 @@ def load_words(path: Path) -> list:
             data["words"] = [{"word": t["text"], "start": t["offsets"]["from"] / 1000, "end": t["offsets"]["to"] / 1000}
                              for t in data["transcription"]]
         data = data.get("words") or [w for s in data.get("segments", []) for w in s.get("words", [])]
-    words = [{"word": str(w.get("word", w.get("text", ""))).strip(), "start": float(w["start"]), "end": float(w["end"])}
+    words = [{"word": str(w.get("word", w.get("text", ""))).strip(), "start": float(w["start"]), "end": float(w["end"]),
+              **({"accent": True} if w.get("accent") else {})}
              for w in data if "start" in w and "end" in w]
     words = [w for w in words if w["word"]]
     if not words:
@@ -131,21 +132,27 @@ def load_words(path: Path) -> list:
 
 
 def remap_words(words: list, spans: list) -> tuple:
-    """Move word times onto the cut. Spans are (start, end, belongs to this source). Also return words cut through."""
+    """Move word times onto the cut. Spans are (start, end, belongs to this source, overlap with the next span).
+    Also return words cut through."""
     out, clipped, clock = [], [], 0.0
-    for start, end, wanted in spans:
+    spans = [(*s, 0.0)[:4] for s in spans]
+    for n, (start, end, wanted, overlap_next) in enumerate(spans):
+        # A zoom change inside one take is not a cut for the ear.
+        goes_on = n + 1 < len(spans) and wanted and spans[n + 1][2] and abs(spans[n + 1][0] - end) < 0.01 and not overlap_next
+        came_on = n > 0 and wanted and spans[n - 1][2] and abs(spans[n - 1][1] - start) < 0.01 and not spans[n - 1][3]
         for i, word in enumerate(words if wanted else []):
             overlap, length = min(word["end"], end) - max(word["start"], start), max(word["end"] - word["start"], 0.01)
             if overlap < 0.3 * length:  # Transcription times are often a few hundredths off: be tolerant.
                 continue
-            if overlap < 0.8 * length:
+            joined = (goes_on and word["end"] > end) or (came_on and word["start"] < start)
+            if overlap < 0.8 * length and not joined:
                 clipped.append((word["word"], word["start"]))
             if out and out[-1]["index"] == i:  # The same word continues in the next segment.
                 out[-1]["end"] = min(word["end"], end) - start + clock
                 continue
-            out.append({"index": i, "word": word["word"], "start": round(max(word["start"], start) - start + clock, 3),
+            out.append({**word, "index": i, "start": round(max(word["start"], start) - start + clock, 3),
                         "end": round(min(word["end"], end) - start + clock, 3)})
-        clock += end - start
+        clock += end - start - overlap_next
     return out, clipped
 
 
@@ -176,6 +183,52 @@ def ass_colour(value: str) -> str:
     if not re.fullmatch(r"[0-9a-fA-F]{6}", value):
         sys.exit(f"Invalid colour {value!r}; use RRGGBB.")
     return f"&H00{value[4:6]}{value[2:4]}{value[0:2]}".upper()
+
+
+def build_quiet_ass(words: list, fmt: str, font: str, accent: str, max_words: int, scale: float, style: str,
+                    upper: bool = False, y_share: float | None = None) -> str:
+    """Discreet captions: `single` (a word or two), `mono` (small technical capitals), `accent` (key words in colour)."""
+    width, height = FORMATS[fmt]
+    vertical = height > width
+    share = {"single": 0.052, "mono": 0.036, "accent": 0.058}[style] * (1 if vertical else 0.5)
+    usual = {"single": 0.62, "mono": 0.78, "accent": 0.66}[style] if vertical else 0.86
+    size, y, room = round(width * share * scale), round(height * (y_share or usual)), width * 0.86
+    lines = [
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {width}", f"PlayResY: {height}", "WrapStyle: 0",
+        "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding",
+        f"Style: Quiet,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,{-1 if style == 'single' else 0},0,0,0,100,100,"
+        f"{-size * 0.03 if style == 'single' else 0:.1f},0,1,{max(1, size // 26)},{max(1, size // 22)},5,{round(width * 0.09)},{round(width * 0.09)},0,1",
+        "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    ready = [{**w, "word": clean(w["word"]).upper() if upper or style == "mono" else clean(w["word"])} for w in words]
+    groups, current = [], []
+    for word in ready:  # Key words stand apart from the others; neighbours that are both key words stay together.
+        apart = style == "accent" and current and bool(word.get("accent")) != bool(current[-1].get("accent"))
+        if current and (apart or len(current) >= max_words or word["start"] - current[-1]["end"] > 0.6
+                        or current[-1]["word"][-1] in ".!?"):
+            groups.append(current)
+            current = [word]
+        else:
+            current.append(word)
+    groups += [current] if current else []
+    for before, after in zip(groups, groups[1:]):  # Avoid a lone last word on screen.
+        if (style != "single" and len(after) == 1 and len(before) > 2 and before[-1]["word"][-1] not in ".!?"
+                and bool(before[-1].get("accent")) == bool(after[0].get("accent")) and after[0]["start"] - before[-1]["end"] <= 0.6):
+            after.insert(0, before.pop())
+    for n, group in enumerate(groups):
+        end = min(group[-1]["end"] + 0.35, groups[n + 1][0]["start"] if n + 1 < len(groups) else float("inf"))
+        key = style == "accent" and group[0].get("accent")
+        text = " ".join(w["word"] for w in group)
+        large = min(size * 1.9, room / (0.64 * len(text)))
+        look = f"\\fs{round(large)}\\b1\\c{ass_colour(accent)}&\\blur8\\t(0,140,\\blur0)" if key else ""
+        if style != "mono":
+            text = text.rstrip(".,;:")
+        lines.append(f"Dialogue: 0,{ass_time(group[0]['start'])},{ass_time(end)},Quiet,,0,0,0,,"
+                     f"{{\\pos({width // 2},{y})\\fad(70,0){look}}}{text}")
+    return "\n".join(lines) + "\n"
 
 
 def build_ass(words: list, fmt: str, font: str, highlight: str, max_words: int, scale: float = 1, upper: bool = False) -> str:
@@ -274,8 +327,26 @@ def read_plan(path: str) -> list:
             for s in segments]
 
 
+def cut_parts(args, segments: list) -> None:
+    """One file per part, when the plan announces transitions with `overlap`."""
+    parts, output = [[]], Path(args.output).resolve()
+    for seg in segments:
+        parts[-1].append({**seg, "file": str(seg["file"]), "overlap": 0})
+        if seg.get("overlap"):
+            parts.append([])
+    parts = [p for p in parts if p]
+    for n, part in enumerate(parts, 1):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = Path(tmp, "part.json")
+            plan.write_text(json.dumps({"segments": part}), encoding="utf-8")
+            cmd_cut(argparse.Namespace(**{**vars(args), "plan": str(plan), "output": str(output.with_name(f"{output.stem}-{n}{output.suffix}"))}))
+    print(f"{len(parts)} parts. Join them in order with transitions.py, using each `overlap` as --duration.", file=sys.stderr)
+
+
 def cmd_cut(args) -> None:
     segments, fps = read_plan(args.plan), args.fps
+    if any(s.get("overlap") for s in segments):
+        return cut_parts(args, segments)
     width, height = FORMATS[args.format]
     if args.preview:
         width, height = width // 2 // 2 * 2, height // 2 // 2 * 2
@@ -336,13 +407,20 @@ def cmd_captions(args) -> None:
         source = Path(args.source).resolve() if args.source else segments[0]["file"]
         if not args.source and len({s["file"] for s in segments}) > 1:
             sys.exit("The plan uses several files: pass --source with the file these words come from.")
-        words, clipped = remap_words(words, [(s["start"], s["end"], s["file"] == source) for s in segments])
+        words, clipped = remap_words(words, [(s["start"], s["end"], s["file"] == source, float(s.get("overlap", 0))) for s in segments])
         if not words:
             sys.exit("No word falls inside the plan. Check --source and the timestamps.")
         if clipped:
             print("CHECK, by the transcript a cut goes through: " + ", ".join(f"{w!r} at {t:.2f}s" for w, t in clipped), file=sys.stderr)
-    text = build_ass(words, args.format, args.font, args.highlight, args.max_words or (3 if vertical else 7),
-                     args.size, args.upper)
+    words = [w for w in words if w["start"] >= args.after]
+    if not words:
+        sys.exit("No word is left after --after.")
+    if args.style == "bold":
+        text = build_ass(words, args.format, args.font, args.highlight, args.max_words or (3 if vertical else 7),
+                         args.size, args.upper)
+    else:
+        count = args.max_words or {"single": 2, "mono": 4, "accent": 3}[args.style]
+        text = build_quiet_ass(words, args.format, args.font, args.highlight, count, args.size, args.style, args.upper, args.y)
     Path(args.output).write_text(text, encoding="utf-8")
     print(f"{args.output}: {text.count('Dialogue:')} caption states")
 
@@ -388,6 +466,71 @@ def cmd_finish(args) -> None:
     print(json.dumps(probe(output)))
 
 
+def flashes(brightness: list, fps: float) -> list:
+    """Seconds that hold more than three flashes: a jump up and back down of the average brightness."""
+    turns, low, high, rising = [], brightness[0], brightness[0], None
+    for i, value in enumerate(brightness):
+        low, high = min(low, value), max(high, value)
+        if rising is not True and value - low > 25:
+            turns.append(i)
+            rising, high = True, value
+        elif rising is not False and high - value > 25:
+            turns.append(i)
+            rising, low = False, value
+    pairs = turns[::2]
+    return sorted({int(pairs[i] / fps) for i in range(len(pairs) - 3) if pairs[i + 3] - pairs[i] <= fps})
+
+
+def cmd_check(args) -> None:
+    """Measure what can be measured. Interest cannot."""
+    info, notes = probe(args.input), []
+    if "width" not in info:
+        sys.exit("This file has no picture.")
+    if (info["width"], info["height"]) not in FORMATS.values():
+        notes.append(f"size is {info['width']}x{info['height']}, not a final format")
+    log = ffmpeg("-i", args.input, "-an", "-vf", "scale=160:-2,blackdetect=d=0.12:pix_th=0.06,freezedetect=n=0.0008:d=2,signalstats,"
+                 "metadata=print:key=lavfi.signalstats.YAVG", "-f", "null", "-", loglevel="info")
+    for start, end in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", log):
+        if float(end) < info["duration"] - 0.2:
+            notes.append(f"black picture from {float(start):.2f}s to {float(end):.2f}s")
+    for start in re.findall(r"freeze_start: ([\d.]+)", log):
+        notes.append(f"still picture for more than 2s from {float(start):.2f}s: intended?")
+    levels = [float(v) for v in re.findall(r"YAVG=([\d.]+)", log)]
+    for second in flashes(levels, info["fps"] or 30) if levels else []:
+        notes.append(f"more than three flashes within a second near {second}s: risk for photosensitive viewers")
+    if info["audio"]:
+        level = loudness(args.input)
+        if level is None:
+            notes.append("the sound is silent")
+        elif not -16.5 <= level <= -12.5:
+            notes.append(f"loudness is {level} LUFS; about -14 is expected")
+        peak = re.findall(r"max_volume: (-?[\d.]+) dB", ffmpeg("-i", args.input, "-vn", "-af", "volumedetect", "-f", "null", "-", loglevel="info"))
+        if peak and float(peak[-1]) > -0.3:
+            notes.append(f"peaks reach {peak[-1]} dB: possible distortion")
+        heard = ffmpeg("-i", args.input, "-vn", "-af", "silencedetect=noise=-45dB:d=1.5", "-f", "null", "-", loglevel="info")
+        for start, end in parse_silences(heard, info["duration"]):
+            notes.append(f"silence from {start:.1f}s to {end:.1f}s: intended?")
+    else:
+        notes.append("there is no sound track")
+    if args.captions:
+        last, states = 0.0, re.findall(r"^Dialogue: \d+,(\d+):(\d+):([\d.]+),(\d+):(\d+):([\d.]+),\w+,,0,0,0,,(.*)$",
+                                       Path(args.captions).read_text(encoding="utf-8"), re.MULTILINE)
+        shown = {}
+        for h1, m1, s1, h2, m2, s2, text in states:
+            begin, end = int(h1) * 3600 + int(m1) * 60 + float(s1), int(h2) * 3600 + int(m2) * 60 + float(s2)
+            plain, last = re.sub(r"\{[^}]*\}", "", text), max(last, end)
+            key = next((k for k in shown if k[1] == plain and abs(shown[k][1] - begin) < 0.05), (begin, plain))
+            shown[key] = (shown.get(key, (begin,))[0], end)
+        fast = [(b, t) for (b, t), (_, e) in shown.items() if len(t) / max(e - b, 0.01) > 32]
+        if len(fast) > max(2, len(shown) * 0.1):
+            notes.append(f"{len(fast)} of {len(shown)} captions pass too fast to read, first at {fast[0][0]:.2f}s ({fast[0][1]!r})")
+        if last > info["duration"] + 0.2:
+            notes.append(f"captions run until {last:.1f}s, after the end of the video: wrong plan or wrong file?")
+    for note in notes:
+        print(f"LOOK: {note}")
+    print(f"{len(notes)} point(s) to look at. This measures technique only: open the frames, and have someone listen.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -429,9 +572,13 @@ def main() -> None:
     p.add_argument("--format", choices=FORMATS, default="tiktok")
     p.add_argument("--plan", help="cut plan: moves word times from the source file to the cut")
     p.add_argument("--source", help="with --plan, the file the words were transcribed from")
+    p.add_argument("--style", choices=("bold", "single", "mono", "accent"), default="bold",
+                   help="accent colours the words marked \"accent\": true in the JSON")
     p.add_argument("--font", default="Arial")
     p.add_argument("--highlight", default="FFD400", help="RRGGBB")
     p.add_argument("--max-words", type=int)
+    p.add_argument("--y", type=float, help="vertical position from 0 to 1, for the single, mono and accent styles")
+    p.add_argument("--after", type=float, default=0, help="no caption before this time of the cut, such as during an animated title")
     p.add_argument("--size", type=float, default=1, help="1 is the normal size")
     p.add_argument("--upper", action="store_true", help="capital letters")
     p.set_defaults(func=cmd_captions)
@@ -445,6 +592,11 @@ def main() -> None:
     p.add_argument("--lufs", type=float, default=-14)
     p.add_argument("--crf", type=int, default=18)
     p.set_defaults(func=cmd_finish)
+
+    p = sub.add_parser("check", help="look for technical faults in a finished video")
+    p.add_argument("input")
+    p.add_argument("--captions", help="the .ass file that was burned in")
+    p.set_defaults(func=cmd_check)
 
     args = parser.parse_args()
     if getattr(args, "output", None):

@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+import argparse
+import io
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +22,8 @@ sys.path[:0] = [str(MONTAGE.parent), str(EFFECTS.parent)]
 
 import effects  # noqa: E402
 import montage  # noqa: E402
+import openverse  # noqa: E402
+import sound  # noqa: E402
 import transitions  # noqa: E402
 
 
@@ -34,6 +39,15 @@ class MontageLogicTests(unittest.TestCase):
         moved, clipped = montage.remap_words(words, [(9, 10, True), (0, 1, False), (4.5, 6, True)])
         self.assertEqual([(w["word"], w["start"]) for w in moved], [("c", 0.0), ("b", 2.5)])
         self.assertEqual(clipped, [])
+
+    def test_transition_overlap_shifts_later_words(self) -> None:
+        words = [{"word": "a", "start": 0.1, "end": 0.4}, {"word": "b", "start": 5.5, "end": 5.9}]
+        moved, _ = montage.remap_words(words, [(0, 2, True, 0.5), (5, 6, True, 0)])
+        self.assertEqual([w["start"] for w in moved], [0.1, 2.0])
+
+    def test_zoom_change_inside_a_take_is_silent(self) -> None:
+        moved, clipped = montage.remap_words([{"word": "et", "start": 1.9, "end": 2.1}], [(0, 2, True), (2, 3, True)])
+        self.assertEqual((len(moved), clipped), (1, []))
 
     def test_word_crossing_a_cut_is_kept_and_reported(self) -> None:
         moved, clipped = montage.remap_words([{"word": "We", "start": 20.5, "end": 20.672}], [(20.607, 22, True)])
@@ -55,6 +69,52 @@ class MontageLogicTests(unittest.TestCase):
         self.assertIn("(deux)", events[0][-1])
         for before, after in zip(events, events[1:]):
             self.assertLessEqual(before[2], after[1])
+
+
+    def test_flash_detection(self) -> None:
+        calm = [50.0] * 30 + [200.0] * 2 + [50.0] * 60
+        strobe = ([50.0] * 3 + [200.0] * 3) * 10
+        self.assertEqual(montage.flashes(calm, 30), [])
+        self.assertTrue(montage.flashes(strobe, 30))
+
+    def test_accent_word_stands_alone(self) -> None:
+        words = [{"word": w, "start": i * 0.3, "end": i * 0.3 + 0.3, **({"accent": True} if w == "temps" else {})}
+                 for i, w in enumerate("tu perds du temps ici".split())]
+        lines = [x for x in montage.build_quiet_ass(words, "tiktok", "Arial", "D40000", 3, 1, "accent").splitlines() if x.startswith("Dialogue")]
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[1].endswith("}temps"))
+
+
+class SoundLogicTests(unittest.TestCase):
+    def test_sounds_are_short_and_never_clip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in sound.SOUNDS:
+                path = Path(tmp, f"{name}.wav")
+                lead = sound.write_sound(name, path)
+                self.assertGreater(path.stat().st_size, 1000, name)
+                self.assertTrue(0 <= lead < 2, name)
+
+    def test_plan_follows_the_beats(self) -> None:
+        beats = [0.5 * i for i in range(20)]
+        plan = sound.beat_plan([5, 5, 0.6, 0.2], [None, 1.0, None, None], beats, [4, 2])
+        self.assertEqual([round(b - a, 3) for _, a, b in plan], [2.0, 1.0, 0.5])
+        self.assertEqual(plan[1][1], 1.0)
+
+    def test_openverse_download_keeps_credits(self) -> None:
+        identifier = "12345678-1234-1234-1234-123456789012"
+        item = {"url": "https://files.test/a.mp3", "title": "../Whoosh / fast", "attribution": "\"Whoosh\" by Ana, CC BY 4.0.",
+                "foreign_landing_url": "https://files.test/a"}
+        answers = {f"{openverse.API}/audio/{identifier}/": (json.dumps(item).encode(), "application/json"),
+                   item["url"]: (b"sound", "audio/mpeg")}
+        original, openverse.fetch = openverse.fetch, lambda url, limit=0: answers[url]
+        try:
+            with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+                for _ in range(2):
+                    openverse.cmd_get(argparse.Namespace(output=tmp, ids=[identifier], kind="audio"))
+                self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["CREDITS.md", "whoosh-fast-12345678.mp3"])
+                self.assertEqual(Path(tmp, "CREDITS.md").read_text().count("by Ana"), 1)
+        finally:
+            openverse.fetch = original
 
 
 class EffectsLogicTests(unittest.TestCase):
@@ -85,6 +145,8 @@ class RenderTests(unittest.TestCase):
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"{source}=s=320x180:r=30:d=1.5",
                             *(["-f", "lavfi", "-i", "sine=d=1.5"] if name == "a" else []),
                             "-pix_fmt", "yuv420p", str(self.dir / f"{name}.mp4")], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=40x80,format=rgba", "-frames:v", "1", str(self.dir / "c.png")],
+                       check=True)
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -97,7 +159,8 @@ class RenderTests(unittest.TestCase):
     def test_every_custom_transition_keeps_timing(self) -> None:
         for name in [*transitions.RECIPES, *transitions.LUMA]:
             with self.subTest(name):
-                info = self.call(TRANSITIONS, "join", "a.mp4", "b.mp4", "-o", "out.mp4", "--name", name, "--duration", "0.4")
+                matte = ["--matte", "b.mp4"] if transitions.RECIPES.get(name, ("",))[0] == "subject" else []
+                info = self.call(TRANSITIONS, "join", "a.mp4", "b.mp4", "-o", "out.mp4", "--name", name, "--duration", "0.4", *matte)
                 self.assertAlmostEqual(info["duration"], 2.6, delta=0.08)
                 self.assertTrue(info["audio"])
 
@@ -107,11 +170,48 @@ class RenderTests(unittest.TestCase):
             (["ramp", "a.mp4", "--start", "0.3", "--end", "1.2", "--speed", "3"], None), (["punch", "a.mp4", "--beats", "0.5"], 1.5),
             (["datamosh", "a.mp4", "b.mp4", "--recover", "0.5"], 2.97), (["datamosh", "a.mp4", "b.mp4", "--cut-a", "1"], 2.47), (["pip", "a.mp4", "b.mp4"], 1.5),
             (["clones", "a.mp4", "b.mp4"], 1.5), (["text-behind", "a.mp4", "--matte", "b.mp4", "--text", "IA"], 1.5),
+            (["bloom", "a.mp4", "--at", "0.5"], 1.5), (["ghost", "a.mp4", "--gap", "0.1"], 1.5), (["thirds", "a.mp4"], 1.5),
+            (["grade", "a.mp4", "--look", "moody"], 1.5), (["glow", "a.mp4", "--matte", "b.mp4", "--at", "0.4,0.9"], 1.5),
+            (["pop", "a.mp4", "--cutout", "c.png", "--place", "0.5,0.5,0.3@0.4"], 1.5),
         ):
             with self.subTest(args[0]):
                 info = self.call(EFFECTS, *args, "-o", "out.mp4")
                 if duration:
                     self.assertAlmostEqual(info["duration"], duration, delta=0.1)
+
+    def test_titles_and_layouts_render(self) -> None:
+        titles, layouts = EFFECTS.with_name("titles.py"), EFFECTS.with_name("layouts.py")
+        for script, args in (
+            (titles, ["stack", "a.mp4", "--line", "thin:L'été@0", "--line", "accent:100% {vrai}@0.4"]),
+            (titles, ["swap", "a.mp4", "--word", "UN@0", "--word", "DEUX@0.5", "--matte", "b.mp4"]),
+            (titles, ["letters", "a.mp4", "--text", "PARIS|VLOG"]), (titles, ["wide", "a.mp4", "--text", "AGENT|SETUP", "--details", "A,B,C"]),
+            (titles, ["highlight", "a.mp4", "--text", "Comment|faire"]), (titles, ["hud", "a.mp4", "--right", "IA", "--blink"]),
+            (layouts, ["card", "a.mp4", "--title", "Un|deux", "--step", "Brut@0", "--step", "Son@1", "--size", "360x640"]),
+            (layouts, ["card", "a.mp4", "--compare", "b.mp4", "--labels", "AVANT,APRES", "--style", "blueprint", "--size", "360x640"]),
+            (layouts, ["screen", "a.mp4", "b.mp4", "--start", "0.3", "--caption", "l'écran@0.4"]),
+            (layouts, ["wall", "a.mp4", "b.mp4", "--every", "0.1"]),
+        ):
+            with self.subTest(args[0]):
+                info = self.call(script, *args, "-o", "out.mp4")
+                self.assertAlmostEqual(info["duration"], 1.5, delta=0.1)
+                self.assertTrue(info["audio"])
+
+    def test_sounds_land_on_the_video(self) -> None:
+        info = self.call(EFFECTS.with_name("sound.py"), "add", "b.mp4", "--sfx", "pop@0.5", "--sfx", "whoosh@0.1:0.8", "-o", "out.mp4")
+        self.assertTrue(info["audio"])
+        self.assertAlmostEqual(info["duration"], 1.5, delta=0.1)
+
+    def test_study_writes_its_report(self) -> None:
+        subprocess.run([sys.executable, str(EFFECTS.with_name("study.py")), "a.mp4", "-o", "study", "--around", "0.5"], cwd=self.dir, check=True,
+                       capture_output=True)
+        self.assertTrue(all((self.dir / "study" / n).exists() for n in ("report.json", "shots.png", "around-0.5.png")))
+
+    def test_check_reports_faults(self) -> None:
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=30:d=3", "-pix_fmt", "yuv420p", str(self.dir / "k.mp4")],
+                       check=True)
+        out = subprocess.run([sys.executable, str(MONTAGE), "check", "k.mp4"], cwd=self.dir, capture_output=True, text=True).stdout
+        self.assertIn("still picture", out)
+        self.assertIn("no sound track", out)
 
     def frame_colour(self, name: str, time: float) -> list:
         raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(time), "-i", str(self.dir / name), "-frames:v", "1",
@@ -123,12 +223,14 @@ class RenderTests(unittest.TestCase):
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={colour}:s=320x180:r=30:d=1.5", "-vf",
                             "scale=out_color_matrix=bt709,format=yuv420p", "-colorspace", "bt709", "-color_primaries",
                             "bt709", "-color_trc", "bt709", str(self.dir / f"{name}.mp4")], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180", "-frames:v", "1", str(self.dir / "black.png")],
+                       check=True)
         first, second = self.frame_colour("c1.mp4", 0.5), self.frame_colour("c2.mp4", 0.5)
-        for name in ("ink", "flash", "burn", "glitch", "cube-left", "whip-left", "x-fade"):
+        for name in ("ink", "flash", "burn", "glitch", "cube-left", "whip-left", "x-fade", "silhouette", "cutout"):
             with self.subTest(name):
-                self.call(TRANSITIONS, "join", "c1.mp4", "c2.mp4", "-o", "out.mp4", "--name", name)
+                self.call(TRANSITIONS, "join", "c1.mp4", "c2.mp4", "-o", "out.mp4", "--name", name, "--matte", "black.png")
                 times = ((0.5, first), (2.2, second))
-                if name in ("ink", "whip-left", "cube-left"):  # First frame of the transition.
+                if name in ("ink", "whip-left", "cube-left", "silhouette", "cutout"):  # First frame of the transition.
                     times += ((1.01, first),)
                 for time, expected in times:
                     for got, want in zip(self.frame_colour("out.mp4", time), expected):
@@ -140,6 +242,20 @@ class RenderTests(unittest.TestCase):
                 self.call(EFFECTS, *args, "-o", "out.mp4")
                 for got, want in zip(self.frame_colour("out.mp4", 0.5), first):
                     self.assertAlmostEqual(got, want, delta=3)
+
+    def test_windowed_blends_keep_every_frame(self) -> None:
+        for name in ("ghost", "echo"):
+            self.call(EFFECTS, name, "a.mp4", "--at", "0.5-0.8", "-o", "out.mp4")
+            count = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of",
+                                    "csv=p=0", str(self.dir / "out.mp4")], capture_output=True, text=True).stdout.strip().strip(",")
+            self.assertEqual(count, "45", name)
+
+    def test_plan_with_a_transition_gives_parts(self) -> None:
+        plan = {"segments": [{"file": "a.mp4", "start": 0, "end": 1, "overlap": 0.3}, {"file": "b.mp4", "start": 0, "end": 1}]}
+        (self.dir / "plan.json").write_text(json.dumps(plan))
+        subprocess.run([sys.executable, str(MONTAGE), "cut", "plan.json", "-o", "p.mp4", "--preview"], cwd=self.dir, check=True, capture_output=True)
+        info = self.call(TRANSITIONS, "join", "p-1.mp4", "p-2.mp4", "-o", "out.mp4", "--name", "x-fade", "--duration", "0.3")
+        self.assertAlmostEqual(info["duration"], 1.7, delta=0.05)
 
     def test_many_cuts_do_not_drift(self) -> None:
         plan = {"segments": [{"file": "a.mp4", "start": 0.1, "end": 0.417}] * 30}

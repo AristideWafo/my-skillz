@@ -1,2 +1,5 @@
 __pycache__/
 *.py[cod]
+
+# Local copies of reference videos: not ours to publish
+/references-video/

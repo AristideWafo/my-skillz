@@ -2,7 +2,8 @@
 
 ## Contents
 
-- Text behind a person
+- Mattes, and text behind a person
+- Silhouettes and cut-out objects
 - Clones
 - Match cut
 - Whip pan from real footage
@@ -12,9 +13,9 @@
 - Not achievable in the edit
 - Adding a technique
 
-## Text behind a person
+## Mattes, and text behind a person
 
-`text-behind` needs a matte: a white subject on black, as a video of the same length, or as a still when neither camera nor person moves.
+`text-behind`, `glow`, `titles.py --matte`, `silhouette`, and `cutout` need a matte: a white subject on black, as a video of the same length, or as a still when neither camera nor person moves.
 
 1. Use a short clip with a clear outline. Busy hair and motion blur give rough edges.
 2. If `rembg` is installed, make the matte frame by frame. Otherwise ask before installing it, since it downloads a model:
@@ -28,6 +29,12 @@
 
    Set `-framerate` to the clip's own rate, or the matte drifts.
 3. The text must cross the silhouette, but stay readable: cover one or two letters, not the word. Adjust with `--y` and `--size`.
+
+## Silhouettes and cut-out objects
+
+- `silhouette` and `cutout` need the matte of clip **B**, starting on the same frame as B. Only its first second is used, so shorten B's copy before making it.
+- `pop` needs a PNG with a transparent background, cropped to the object: `rembg i photo.jpg object.png`. Use a photo of the user's own object, with light from the same side as the scene.
+- An object looks placed, not pasted, when its base rests on a surface of the shot and its size respects the distance. Two or three sizes are worth testing.
 
 ## Clones
 

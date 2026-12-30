@@ -12,6 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # Keeps the skill folder clean.
 from effects import ENCODE, TAG, TAGS, TO_YUV, ffmpeg, fit, full, guard, prepare, probe, sound, stage_text
 
 SUBSTEPS = 8  # Sub-frames blended into each output frame: this is what makes fast moves look filmed.
@@ -132,6 +133,73 @@ def blur_dissolve(w, h, n, fps):
     return f"[a][b]xfade=transition=fade:duration={n / fps * 0.5}:offset={n / fps * 0.25},{stages}[out]"
 
 
+PALE = "0xE4ECF4"  # A slightly blue white reads as light; pure white looks like a missing frame.
+
+
+def whiteout(w, h, n, fps):
+    hold = max(2, round(n * 0.25))
+    return (f"[a][b]overlay=enable='gte(n,{n // 2})',drawbox=0:0:{w}:{h}:{PALE}:fill:"
+            f"enable='between(n,{n // 2 - hold // 2},{n // 2 - hold // 2 + hold - 1})',vignette=PI/6:"
+            f"enable='between(n,{n // 2 - hold // 2},{n // 2 - hold // 2 + hold - 1})'[out]")
+
+
+# --- Panel family: the frame is a set of windows ----------------------------
+
+def tiles(line: str):
+    """A 3 by 3 grid whose windows change one after another, each after a short pale flash."""
+    def build(w, h, n, fps):
+        order = [1, 5, 6, 3, 8, 0, 4, 2, 7]
+        chain, last = ["[b]split=9" + "".join(f"[b{i}]" for i in range(9))], "a"
+        flash_for = max(1, round(n / 12))
+        for i, cell in enumerate(order):
+            x, y = cell % 3 * w // 3 // 2 * 2, cell // 3 * h // 3 // 2 * 2
+            cw, ch = (cell % 3 + 1) * w // 3 // 2 * 2 - x, (cell // 3 + 1) * h // 3 // 2 * 2 - y
+            at = round((i + 0.6) * (n - flash_for) / 9.6)
+            chain.append(f"[b{i}]crop={cw}:{ch}:{x}:{y}[w{i}]")
+            chain.append(f"[{last}][w{i}]overlay={x}:{y}:enable='gte(n,{at})',drawbox={x}:{y}:{cw}:{ch}:{PALE}:fill:"
+                         f"enable='between(n,{at},{at + flash_for - 1})'[g{i}]")
+            last = f"g{i}"
+        t = max(2, h // 360)
+        bars = ",".join(f"drawbox={spec}:{line}:fill" for spec in (
+            f"{w // 3}:0:{t}:{h}", f"{2 * w // 3}:0:{t}:{h}", f"0:{h // 3}:{w}:{t}", f"0:{2 * h // 3}:{w}:{t}"))
+        return ";".join(chain) + f";[{last}]{bars}[out]"
+    return build
+
+
+def frame_zoom(w, h, n, fps):
+    """The next shot arrives as a picture in the middle, then grows to fill the frame."""
+    size = f"(0.36+0.64*pow(min(n/{n - 1},1),1.7))"
+    return (f"[b]scale=w='2*floor({w}*{size}/2)':h='2*floor({h}*{size}/2)':eval=frame[s];"
+            f"[a][s]overlay=x='(W-w)/2':y='(H-h)/2'[out]")
+
+
+def half_flash(w, h, n, fps):
+    """One half turns pale, then the other, then the next shot is there."""
+    half, step = w // 2 // 2 * 2, max(1, n // 5)
+    mid = n // 2
+    return (f"[a][b]overlay=enable='gte(n,{mid + step})',drawbox=0:0:{half}:{h}:{PALE}:fill:enable='between(n,{mid - step},{mid - 1})',"
+            f"drawbox={half}:0:{w - half}:{h}:{PALE}:fill:enable='between(n,{mid},{mid + step - 1})'[out]")
+
+
+# --- Subject family: needs a matte of the subject in clip B ------------------
+
+def herald(cutout: bool):
+    """The next subject arrives first, as a glowing shape, then the rest of its shot."""
+    def build(w, h, n, fps):
+        # Times, not frame numbers: overlay may count extra frames when its inputs have different clocks.
+        one, two, three = ((round(n * share) - 0.5) / fps for share in (0.3, 0.75, 0.88))
+        return ";".join([
+            "[m]format=gbrp,split=3[m1][m2][m3]", "[a]format=gbrp,split=4[a1][a2][a3][a4]",
+            "[b]format=gbrp,split[b1][b2]", f"color={PALE}:s={w}x{h}:r={fps},format=gbrp,split[p1][p2]",
+            f"[m3]gblur=sigma={w / 90:.0f},lutrgb=r=val*0.7:g=val*0.7:b=val*0.7[halo]",
+            "[a1][p1][halo]maskedmerge[g]", "[g][p2][m1]maskedmerge[shape]", "[a2][b1][m2]maskedmerge[real]",
+            f"[a3][shape]overlay=format=gbrp:enable='lt(t,{one:.4f})'[s1]",
+            f"[s1][real]overlay=format=gbrp:enable='{f"between(t,{one:.4f},{two:.4f})" if cutout else "0"}'[s2]",
+            f"[s2][b2]overlay=format=gbrp:enable='gte(t,{three:.4f})',drawbox=0:0:{w}:{h}:{PALE}:fill:enable='between(t,{two:.4f},{three:.4f})'[out]",
+            "[a4]nullsink"])
+    return build
+
+
 # --- Luma family: a grey image decides where clip B appears first -----------
 
 def value_noise(width: int, height: int, cell: int, seed: int) -> list:
@@ -196,13 +264,14 @@ def luma_values(name: str, w: int, h: int) -> list:
         "zigzag": lambda u, v: u + 0.12 * abs((v * 6) % 1 - .5),
         "ripple": lambda u, v: radius(u, v) + 0.09 * math.sin(radius(u, v) * 38),
         "curtain": lambda u, v: abs(u - .5),
+        "bands": lambda u, v: math.floor(v * 3) + 1 - u,  # Three strips, each opening from the right.
     }
     return [shapes[name](u, v) for u, v in grid]
 
 
 LUMA = ("ink", "smoke", "brush", "clock", "fan", "spiral", "star", "heart", "diamond", "blinds", "blinds-vertical",
-        "stairs", "checker", "mosaic", "wave", "zigzag", "ripple", "curtain")
-SOFT = {"ink": 0.10, "smoke": 0.45, "brush": 0.04}
+        "stairs", "checker", "mosaic", "wave", "zigzag", "ripple", "curtain", "bands")
+SOFT = {"bands": 0.015, "ink": 0.10, "smoke": 0.45, "brush": 0.04}
 
 
 def equalise(values: list) -> bytes:
@@ -245,6 +314,9 @@ RECIPES = {
     # Two soft flashes only: more than three a second can trigger photosensitive seizures.
     "strobe": ("light", cut_at(0.5, ",eq=brightness=0.45:enable='lt(abs(n-{n}*0.25),{n}/14)+lt(abs(n-{n}*0.6),{n}/14)'")),
     "negative": ("light", cut_at(0.5, ",negate=enable='lt(abs(n-{n}/2),{n}/5)'")),
+    "whiteout": ("light", whiteout), "half-flash": ("light", half_flash),
+    "grid": ("panel", tiles("white@0.6")), "grid-dark": ("panel", tiles("black@0.8")), "frame-zoom": ("panel", frame_zoom),
+    "silhouette": ("subject", herald(False)), "cutout": ("subject", herald(True)),
     "glitch": ("signal", glitch),
     "static": ("signal", cut_at(0.5, ",noise=alls=100:allf=t+u:enable='lt(abs(n-{n}/2),{n}/2.5)',"
                                      "hue=s=0:enable='lt(abs(n-{n}/2),{n}/4)'")),
@@ -265,10 +337,13 @@ def catalogue() -> dict:
     return groups
 
 
-def join(a_path, b_path, output, name: str, duration: float, whoosh: float = 0, luma=None, soft=None) -> None:
+def join(a_path, b_path, output, name: str, duration: float, whoosh: float = 0, luma=None, soft=None,
+         matte=None) -> None:
     a, b = probe(a_path), probe(b_path)
     if name not in RECIPES and name not in LUMA and name[2:] not in builtins() and not luma:
         sys.exit(f"Unknown transition {name!r}. Run: transitions.py list")
+    if name in RECIPES and RECIPES[name][0] == "subject" and not matte:
+        sys.exit(f"{name} needs --matte: a white subject on black, matching clip B. See references/techniques.md.")
     w, h, fps = a["w"], a["h"], a["fps"]
     n = max(4, round(duration * fps))
     d = n / fps
@@ -283,6 +358,11 @@ def join(a_path, b_path, output, name: str, duration: float, whoosh: float = 0, 
                    fit(a, "", "", f",tpad=stop_mode=clone:stop_duration={d}", info), "-frames:v", n, *LOSSLESS, f"{tmp}/{out}.mkv")
         inputs = ["-i", "a.mkv", "-i", "b.mkv"]
         prepare = f"[0:v]setpts=N/{fps}/TB,settb=1/90000[a];[1:v]setpts=N/{fps}/TB,settb=1/90000[b];"
+        if matte and name in RECIPES and RECIPES[name][0] == "subject":
+            still = ["-loop", 1, "-framerate", fps] if Path(matte).suffix.lower() in (".png", ".jpg", ".jpeg") else []
+            inputs += [*still, "-i", full(matte)]
+            prepare += (f"[2:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={fps},format=gray,"
+                        f"setpts=N/{fps}/TB,settb=1/90000[m];")
         if luma or name in LUMA:
             if luma:
                 source = full(luma)
@@ -330,16 +410,16 @@ def cmd_list(_args) -> None:
 
 
 def cmd_join(args) -> None:
-    guard(args.output, [args.a, args.b, args.luma])
+    guard(args.output, [args.a, args.b, args.luma, args.matte])
     with tempfile.TemporaryDirectory() as tmp:
         join(prepare(args.a, tmp, "a"), prepare(args.b, tmp, "b"), args.output, args.name, args.duration, args.whoosh,
-             args.luma, args.soft)
+             args.luma, args.soft, args.matte)
     print(args.output)
 
 
 def cmd_demo(args) -> None:
     """One labelled reel, so a person can choose by looking."""
-    names = args.names.split(",") if args.names else [n for f, g in catalogue().items() if f != "builtin" for n in g]
+    names = args.names.split(",") if args.names else [n for f, g in catalogue().items() if f not in ("builtin", "subject") for n in g]
     guard(args.output, [args.a, args.b])
     a, keep = probe(args.a), args.duration + 0.5
     height = round(args.width * a["h"] / a["w"] / 2) * 2
@@ -372,6 +452,7 @@ def main() -> None:
     p.add_argument("--duration", type=float, default=0.5)
     p.add_argument("--whoosh", type=float, default=0, help="synthetic whoosh: 0.5 is discreet, 1 is strong")
     p.add_argument("--luma", help="your own grey image: dark areas change first")
+    p.add_argument("--matte", help="for silhouette and cutout: white subject of clip B on black")
     p.add_argument("--soft", type=float, help="edge softness of luma transitions, 0.02 to 1")
     p.set_defaults(func=cmd_join)
 
