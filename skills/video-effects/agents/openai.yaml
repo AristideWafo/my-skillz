@@ -1,0 +1,4 @@
+interface:
+  display_name: "Video Effects"
+  short_description: "Add transitions and visual effects to real footage"
+  default_prompt: "Use $video-effects to choose and render a fitting transition or effect for these clips."

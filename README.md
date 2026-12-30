@@ -20,6 +20,7 @@ agents/            Agent definitions (source)
 codex/agents/      Generated Codex agents
 hooks/             Hook scripts and the plugin hooks.json
 tools/             Standalone tools, one folder each
+docs/video/        Illustrated guide to the two video skills
 scripts/, tests/   Validation, generation, installation
 ```
 
@@ -41,7 +42,11 @@ scripts/, tests/   Validation, generation, installation
 | `docker-builder` | Dockerfiles, images, build contexts, Compose | The task is the wider delivery pipeline |
 | `grafana-dashboard-builder` | Grafana dashboards, panels, variables, queries | The task is cross-system observability or incident diagnosis |
 | `sre-observability-expert` | Incidents, reliability, performance, SLI/SLO, observability design | A concrete artifact has a specialized skill |
+| `video-montage` | Vlogs, talking-head videos, TikToks and Shorts: plan, cut, caption, mix, export | The request is a stylised transition or visual effect |
+| `video-effects` | Over 100 transitions, animated titles, screen demos, layouts, looks, sound design, study of a reference | The work is story, cutting, captions or export |
 | `doc-coauthoring` | Technical documents, RFCs, proposals, decision records | The request is a trivial one-paragraph edit |
+
+The two video skills need [FFmpeg](https://ffmpeg.org). Start with the illustrated [video guide](docs/video/README.md).
 
 ## Agents
 
@@ -84,7 +89,7 @@ Run the dependency-free repository validator:
 
 ```bash
 python3 scripts/validate_skills.py
-python3 -m unittest tests/test_hooks.py tests/test_scripts.py
+python3 -m unittest tests/test_hooks.py tests/test_scripts.py tests/test_video.py
 ```
 
 It checks folder/frontmatter compatibility, required files, reference links, unfinished placeholders, fence balance, portable entrypoints, and unsafe mutable action examples.

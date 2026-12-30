@@ -27,7 +27,7 @@ jobs:
         run: python3 scripts/validate_skills.py
 
       - name: Test shared hooks and scripts
-        run: python3 -m unittest tests/test_hooks.py tests/test_scripts.py
+        run: python3 -m unittest tests/test_hooks.py tests/test_scripts.py tests/test_video.py
 
       - name: Test agent-notify
         run: python3 -m unittest discover -s tools/agent-notify/tests
