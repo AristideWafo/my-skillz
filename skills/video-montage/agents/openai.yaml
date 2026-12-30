@@ -1,0 +1,4 @@
+interface:
+  display_name: "Video Montage"
+  short_description: "Edit rushes into YouTube videos and vertical shorts"
+  default_prompt: "Use $video-montage to review this footage, propose a cut plan, and edit it."

@@ -23,7 +23,7 @@ Never edit `codex/agents/*.toml` by hand; they are generated.
 
 ```bash
 python3 scripts/validate_skills.py
-python3 -m unittest tests/test_hooks.py tests/test_scripts.py
+python3 -m unittest tests/test_hooks.py tests/test_scripts.py tests/test_video.py
 python3 -m unittest discover -s tools/agent-notify/tests
 (cd tools/claude-usage-monitor && python3 -m unittest discover -s tests)
 ```
