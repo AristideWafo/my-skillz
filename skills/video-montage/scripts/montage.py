@@ -43,7 +43,8 @@ def has_filter(name: str) -> bool:
 def colour(info: dict, tonemap: bool) -> str:
     """Bring any source to ordinary SDR colours, so clips from different cameras match."""
     if info["hdr"] and tonemap:
-        return ("zscale=t=linear:npl=203,format=gbrpf32le,tonemap=mobius:param=0.6:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv,"
+        return ("zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
+                "zscale=p=bt709:t=bt709:m=bt709:r=tv,eq=gamma=1.13:contrast=1.05,"  # Set on real iPhone footage.
                 f"format=yuv420p,{TAG}")
     matrix = {"bt709": "bt709", "bt2020nc": "bt2020", "smpte170m": "bt601", "bt470bg": "bt601"}.get(
         info["matrix"], "bt709" if min(info["width"], info["height"]) >= 720 else "bt601")
